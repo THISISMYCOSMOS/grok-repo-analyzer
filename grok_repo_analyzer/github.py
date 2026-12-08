@@ -44,18 +44,36 @@ def find_comment(comments: list[dict], marker: str) -> dict | None:
     return None
 
 
+def find_pr_comment(repo: str, number: int, marker: str, token: str,
+                    request=_request) -> dict | None:
+    """Our earlier comment on this PR, searching up to MAX_PAGES pages."""
+    url = f"{API}/repos/{repo}/issues/{number}/comments"
+    page = 1
+    while True:  # busy PRs can have more than one page of comments
+        comments = request("GET", f"{url}?per_page={PAGE_SIZE}&page={page}", token) or []
+        mine = find_comment(comments, marker)
+        if mine or len(comments) < PAGE_SIZE or page >= MAX_PAGES:
+            return mine
+        page += 1
+
+
+def repo_comments_with(repo: str, marker: str, token: str, request=_request) -> list[dict]:
+    """All issue and PR comments in the repo that contain marker."""
+    url = f"{API}/repos/{repo}/issues/comments"
+    found = []
+    for page in range(1, MAX_PAGES + 1):
+        comments = request("GET", f"{url}?per_page={PAGE_SIZE}&page={page}", token) or []
+        found += [c for c in comments if marker in (c.get("body") or "")]
+        if len(comments) < PAGE_SIZE:
+            break
+    return found
+
+
 def upsert_comment(repo: str, number: int, body: str, marker: str, token: str,
                    request=_request) -> str:
     """Edit our earlier comment if there is one, else create it. Returns the comment URL."""
     url = f"{API}/repos/{repo}/issues/{number}/comments"
-    mine = None
-    page = 1
-    while mine is None:  # busy PRs can have more than one page of comments
-        comments = request("GET", f"{url}?per_page={PAGE_SIZE}&page={page}", token) or []
-        mine = find_comment(comments, marker)
-        if len(comments) < PAGE_SIZE or page >= MAX_PAGES:
-            break
-        page += 1
+    mine = find_pr_comment(repo, number, marker, token, request=request)
     if mine:
         out = request("PATCH", f"{API}/repos/{repo}/issues/comments/{mine['id']}", token,
                       {"body": body})
