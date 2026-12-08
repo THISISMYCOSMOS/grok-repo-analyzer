@@ -55,17 +55,23 @@ def extract_usage(data: dict) -> tuple[int, int, float | None]:
     return int(inp), int(out), cost
 
 
-def ask(system: str, user: str, model: str = DEFAULT_MODEL, timeout: int = 300) -> GrokResult:
+def ask(system: str, user: str, model: str = DEFAULT_MODEL, timeout: int = 300,
+        max_output_tokens: int | None = None, store: bool | None = None) -> GrokResult:
     key = os.environ.get("XAI_API_KEY")
     if not key:
         raise GrokError("XAI_API_KEY is not set")
-    body = json.dumps({
+    payload = {
         "model": model,
         "input": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-    }).encode("utf-8")
+    }
+    if max_output_tokens is not None:
+        payload["max_output_tokens"] = max_output_tokens
+    if store is not None:
+        payload["store"] = store
+    body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(
         API_URL,
         data=body,
