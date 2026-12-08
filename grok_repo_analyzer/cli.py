@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from pathlib import Path
 
-from . import collector, grok, verify
+from . import collector, diffs, github, grok, review, verify
 
 SYSTEM_PROMPT = """You are a senior engineer reviewing an unfamiliar repository.
 You receive the file tree and the contents of the most important files.
@@ -175,6 +176,48 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 1 if result.missing else 0
 
 
+def cmd_review(args: argparse.Namespace) -> int:
+    pr = None
+    if args.base is None or args.post:
+        pr = github.pr_from_event()
+    base = args.base or pr["base"]["sha"]
+    head = args.head or (pr["head"]["sha"] if pr else "HEAD")
+    title = pr.get("title", "") if pr else args.title
+    description = (pr.get("body") or "") if pr else ""
+
+    raw = diffs.git_diff(Path(args.repo_dir), base, head)
+    trimmed = diffs.trim(raw, max_chars=args.max_diff_chars)
+    print(f"diff: {len(trimmed.files)} files kept ({len(trimmed.text):,} chars), "
+          f"{len(trimmed.dropped)} dropped, {len(trimmed.truncated)} truncated", file=sys.stderr)
+    if args.dry_run:
+        print(trimmed.text)
+        return 0
+
+    try:
+        rv = review.run(trimmed, title, description, model=args.model,
+                        max_output_tokens=args.max_output_tokens)
+    except grok.GrokError as e:
+        print(f"Grok API error: {e}", file=sys.stderr)
+        return 1
+    if rv.result is not None:
+        grok.log_usage(rv.result, "review", f"{base}...{head}", Path(args.log))
+        cost = f"${rv.result.cost_usd:.4f}" if rv.result.cost_usd is not None else "n/a"
+        print(f"review: {rv.result.input_tokens:,} in / {rv.result.output_tokens:,} out, {cost}",
+              file=sys.stderr)
+
+    if args.post:
+        token = os.environ.get("GITHUB_TOKEN")
+        repo = os.environ.get("GITHUB_REPOSITORY")
+        if not token or not repo:
+            print("GITHUB_TOKEN and GITHUB_REPOSITORY are required with --post", file=sys.stderr)
+            return 2
+        url = github.upsert_comment(repo, pr["number"], rv.body, review.MARKER, token)
+        print(f"comment: {url}", file=sys.stderr)
+    else:
+        print(rv.body)
+    return 0
+
+
 def cmd_usage(args: argparse.Namespace) -> int:
     print(json.dumps(grok.summarize_log(Path(args.log)), indent=2))
     return 0
@@ -200,6 +243,18 @@ def main(argv: list[str] | None = None) -> int:
 
     u = sub.add_parser("usage", help="sum tokens and cost from the usage log")
     u.set_defaults(func=cmd_usage)
+
+    r = sub.add_parser("review", help="review a PR diff (in GitHub Actions or locally)")
+    r.add_argument("--base", help="base ref; default: PR base from the Actions event")
+    r.add_argument("--head", help="head ref; default: PR head from the event, else HEAD")
+    r.add_argument("--repo-dir", default=".")
+    r.add_argument("--title", default="", help="PR title when running locally")
+    r.add_argument("--model", default=review.REVIEW_MODEL)
+    r.add_argument("--max-diff-chars", type=int, default=40_000)
+    r.add_argument("--max-output-tokens", type=int, default=1200)
+    r.add_argument("--post", action="store_true", help="post/update the PR comment")
+    r.add_argument("--dry-run", action="store_true", help="print the trimmed diff, no API call")
+    r.set_defaults(func=cmd_review)
 
     c = sub.add_parser("check", help="check file paths cited in an existing report (no API call)")
     c.add_argument("report", help="Markdown report path")
