@@ -37,8 +37,30 @@ python -m grok_repo_analyzer analyze https://github.com/pallets/itsdangerous --d
    (`--budget`, default 200,000) is used up.
 3. **Ask Grok.** Sends the packed repo to `POST /v1/responses` with a prompt that
    asks for a fixed report structure and forbids claims not backed by a file.
-4. **Log usage.** Every call appends model, token counts and the cost reported by
+4. **Check paths.** Every file path the report cites in inline code is matched
+   against the real file list. Paths that do not exist are listed under
+   "Path check" at the end of the report, so hallucinated references stand out.
+5. **Log usage.** Every call appends model, token counts and the cost reported by
    the API (`cost_in_usd_ticks`) to `usage/usage_log.jsonl`.
+
+### Large repositories
+
+With `--chunks N`, files are split into up to N parts of `--budget` characters
+(first-fit, in priority order). Grok writes notes for each part, then a final
+call merges the notes into one report: N+1 API calls in total.
+
+```bash
+python -m grok_repo_analyzer analyze https://github.com/psf/requests --chunks 3 --budget 80000
+```
+
+### Re-check an existing report (no API call)
+
+```bash
+python -m grok_repo_analyzer check reports/pallets-itsdangerous.md https://github.com/pallets/itsdangerous
+# exit code 1 if any cited path is missing
+```
+
+### Usage log
 
 ```bash
 python -m grok_repo_analyzer usage
@@ -50,7 +72,8 @@ python -m grok_repo_analyzer usage
 | Flag | Default | Meaning |
 |---|---|---|
 | `--model` | `grok-4.7` | Any text model ID from the xAI docs |
-| `--budget` | `200000` | Max characters of repo content in the prompt |
+| `--budget` | `200000` | Max characters of file content per API call |
+| `--chunks` | `1` | Split into up to N parts and merge (N+1 calls) |
 | `--out` | `reports` | Where Markdown reports are written |
 | `--dry-run` | off | List packed files, skip the API call |
 | `--log` | `usage/usage_log.jsonl` | Usage log path (goes before the subcommand) |
