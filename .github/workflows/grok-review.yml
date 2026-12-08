@@ -1,0 +1,27 @@
+name: Grok review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: grok-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    env:
+      XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # needed for the base...head merge base
+      - uses: ./
+        if: env.XAI_API_KEY != ''  # fork PRs get no secrets; skip instead of failing
+        with:
+          xai-api-key: ${{ env.XAI_API_KEY }}

@@ -1,0 +1,41 @@
+name: Grok PR Review
+description: Review pull request diffs with xAI Grok and keep one up-to-date comment on the PR.
+author: THISISMYCOSMOS
+branding:
+  icon: eye
+  color: gray-dark
+
+inputs:
+  xai-api-key:
+    description: xAI API key (store it as a repository secret).
+    required: true
+  model:
+    description: Grok model ID.
+    default: grok-4.20-0309-non-reasoning
+  max-diff-chars:
+    description: Max characters of diff sent to Grok. Smallest file changes are kept first.
+    default: "40000"
+  max-output-tokens:
+    description: Cap on the review length in tokens.
+    default: "1200"
+  github-token:
+    description: Token used to post the comment.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Review diff with Grok
+      shell: bash
+      env:
+        PYTHONPATH: ${{ github.action_path }}
+        XAI_API_KEY: ${{ inputs.xai-api-key }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+      run: >
+        python -m grok_repo_analyzer --log "$RUNNER_TEMP/grok_usage.jsonl" review --post
+        --model "${{ inputs.model }}"
+        --max-diff-chars "${{ inputs.max-diff-chars }}"
+        --max-output-tokens "${{ inputs.max-output-tokens }}"
