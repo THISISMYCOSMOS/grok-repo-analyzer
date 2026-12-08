@@ -8,6 +8,8 @@ import urllib.request
 from pathlib import Path
 
 API = "https://api.github.com"
+PAGE_SIZE = 100
+MAX_PAGES = 20  # stop after 2,000 comments rather than loop forever
 
 
 def _request(method: str, url: str, token: str, body: dict | None = None):
@@ -46,8 +48,14 @@ def upsert_comment(repo: str, number: int, body: str, marker: str, token: str,
                    request=_request) -> str:
     """Edit our earlier comment if there is one, else create it. Returns the comment URL."""
     url = f"{API}/repos/{repo}/issues/{number}/comments"
-    comments = request("GET", url + "?per_page=100", token)
-    mine = find_comment(comments or [], marker)
+    mine = None
+    page = 1
+    while mine is None:  # busy PRs can have more than one page of comments
+        comments = request("GET", f"{url}?per_page={PAGE_SIZE}&page={page}", token) or []
+        mine = find_comment(comments, marker)
+        if len(comments) < PAGE_SIZE or page >= MAX_PAGES:
+            break
+        page += 1
     if mine:
         out = request("PATCH", f"{API}/repos/{repo}/issues/comments/{mine['id']}", token,
                       {"body": body})

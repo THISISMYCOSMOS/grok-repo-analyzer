@@ -111,6 +111,33 @@ class UpsertTests(unittest.TestCase):
         self.assertEqual(calls[-1][0], "PATCH")
         self.assertTrue(calls[-1][1].endswith("/issues/comments/9"))
 
+    def test_finds_comment_on_second_page(self):
+        page1 = [{"id": i, "body": "chatter"} for i in range(github.PAGE_SIZE)]
+        page2 = [{"id": 500, "body": review.MARKER + " old"}]
+        calls = []
+
+        def request(method, url, token, body=None):
+            calls.append((method, url))
+            if method == "GET":
+                return page1 if url.endswith("page=1") else page2
+            return {"html_url": "u"}
+
+        github.upsert_comment("o/r", 1, "new", review.MARKER, "t", request=request)
+        self.assertEqual([m for m, _ in calls], ["GET", "GET", "PATCH"])
+        self.assertTrue(calls[-1][1].endswith("/issues/comments/500"))
+
+    def test_stops_at_max_pages_and_creates_comment(self):
+        full = [{"id": i, "body": "chatter"} for i in range(github.PAGE_SIZE)]
+        calls = []
+
+        def request(method, url, token, body=None):
+            calls.append(method)
+            return full if method == "GET" else {"html_url": "u"}
+
+        github.upsert_comment("o/r", 1, "new", review.MARKER, "t", request=request)
+        self.assertEqual(calls.count("GET"), github.MAX_PAGES)
+        self.assertEqual(calls[-1], "POST")
+
     def test_creates_comment_when_none(self):
         req, calls = self.fake_request([{"id": 5, "body": "hi"}])
         github.upsert_comment("o/r", 1, "new", review.MARKER, "t", request=req)
