@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import collector, grok
+from . import collector, grok, verify
 
 SYSTEM_PROMPT = """You are a senior engineer reviewing an unfamiliar repository.
 You receive the file tree and the contents of the most important files.
@@ -34,6 +34,68 @@ and a 2-3 sentence description.
 Base every claim on the provided files. If something is not visible, say so."""
 
 
+CHUNK_PROMPT = """You are reading one part of a larger repository so that a later step can
+write a full report. You see the whole file tree but only some file contents.
+Write compact notes in Markdown:
+
+- For each file you were given: one line on its role, plus its key classes/functions.
+- How these files connect to each other and to other paths in the tree.
+- Concrete problems you can see (bugs, missing tests, security issues), each with a file path.
+
+Only describe what is in the provided files. Use inline code for every file path."""
+
+
+def _analyze_single(args, root: Path, name: str, source: str):
+    packed = collector.pack(root, budget_chars=args.budget, name=name)
+    print(
+        f"{name}: {len(packed.included)} files packed, {packed.skipped} skipped, "
+        f"{packed.chars:,} chars (~{packed.chars // 4:,} tokens)",
+        file=sys.stderr,
+    )
+    if args.dry_run:
+        for rel in packed.included:
+            print(rel)
+        return None, ""
+    user = f"Repository: {name}\n\n# File tree\n{packed.tree}\n\n# Files\n{packed.body}"
+    result = grok.ask(SYSTEM_PROMPT, user, model=args.model)
+    grok.log_usage(result, "analyze", source, Path(args.log))
+    return [result], result.text
+
+
+def _analyze_chunked(args, root: Path, name: str, source: str):
+    """Map-reduce: notes per chunk of files, then one report written from all notes."""
+    repo = collector.pack_chunks(root, chunk_chars=args.budget, max_chunks=args.chunks, name=name)
+    n_files = sum(len(f) for f in repo.chunk_files)
+    print(f"{name}: {n_files} files in {len(repo.chunks)} chunks, {repo.skipped} skipped",
+          file=sys.stderr)
+    if args.dry_run:
+        for i, files in enumerate(repo.chunk_files, 1):
+            print(f"# chunk {i} ({len(files)} files)")
+            for rel in files:
+                print(rel)
+        return None, ""
+
+    results = []
+    notes = []
+    for i, body in enumerate(repo.chunks, 1):
+        user = (f"Repository: {name} (part {i} of {len(repo.chunks)})\n\n"
+                f"# File tree\n{repo.tree}\n\n# Files in this part\n{body}")
+        r = grok.ask(CHUNK_PROMPT, user, model=args.model)
+        grok.log_usage(r, f"analyze-chunk-{i}", source, Path(args.log))
+        print(f"  chunk {i}/{len(repo.chunks)}: {r.input_tokens:,} in / {r.output_tokens:,} out",
+              file=sys.stderr)
+        results.append(r)
+        notes.append(f"## Notes from part {i}\n\n{r.text.strip()}")
+
+    user = (f"Repository: {name}\n\n# File tree\n{repo.tree}\n\n"
+            f"# Notes written by reviewers who each read part of the files\n\n"
+            + "\n\n".join(notes))
+    final = grok.ask(SYSTEM_PROMPT, user, model=args.model)
+    grok.log_usage(final, "analyze-merge", source, Path(args.log))
+    results.append(final)
+    return results, final.text
+
+
 def _slug(source: str) -> str:
     s = source.rstrip("/").removesuffix(".git")
     s = s.split("/")[-2] + "-" + s.split("/")[-1] if "/" in s else s
@@ -56,35 +118,37 @@ def cmd_analyze(args: argparse.Namespace) -> int:
                 return 2
             name = root.resolve().name
 
-        packed = collector.pack(root, budget_chars=args.budget, name=name)
-        print(
-            f"{name}: {len(packed.included)} files packed, {packed.skipped} skipped, "
-            f"{packed.chars:,} chars (~{packed.chars // 4:,} tokens)",
-            file=sys.stderr,
-        )
-        if args.dry_run:
-            for rel in packed.included:
-                print(rel)
+        if args.chunks > 1:
+            results, report = _analyze_chunked(args, root, name, source)
+        else:
+            results, report = _analyze_single(args, root, name, source)
+        if results is None:  # dry run
             return 0
 
-        user = f"Repository: {name}\n\n# File tree\n{packed.tree}\n\n# Files\n{packed.body}"
-        result = grok.ask(SYSTEM_PROMPT, user, model=args.model)
-        grok.log_usage(result, "analyze", source, Path(args.log))
+        check = verify.check(report, collector.list_files(root))
+        model = results[-1].model
+        tok_in = sum(r.input_tokens for r in results)
+        tok_out = sum(r.output_tokens for r in results)
+        costs = [r.cost_usd for r in results]
+        cost = sum(costs) if all(c is not None for c in costs) else None
 
         out_dir = Path(args.out)
         out_dir.mkdir(parents=True, exist_ok=True)
         out_path = out_dir / f"{name}.md"
         header = (
             f"# Repository report: {name}\n\n"
-            f"- Source: {source}\n- Model: {result.model}\n"
-            f"- Tokens: {result.input_tokens:,} in / {result.output_tokens:,} out\n"
+            f"- Source: {source}\n- Model: {model}\n"
+            f"- API calls: {len(results)}\n"
+            f"- Tokens: {tok_in:,} in / {tok_out:,} out\n"
         )
-        if result.cost_usd is not None:
-            header += f"- Cost: ${result.cost_usd:.4f}\n"
-        out_path.write_text(header + "\n" + result.text.strip() + "\n", encoding="utf-8")
-        cost = f"${result.cost_usd:.4f}" if result.cost_usd is not None else "n/a"
-        print(f"wrote {out_path} ({result.input_tokens:,} in / {result.output_tokens:,} out, {cost})",
-              file=sys.stderr)
+        if cost is not None:
+            header += f"- Cost: ${cost:.4f}\n"
+        out_path.write_text(
+            header + "\n" + report.strip() + "\n\n" + verify.render(check), encoding="utf-8"
+        )
+        cost_s = f"${cost:.4f}" if cost is not None else "n/a"
+        print(f"wrote {out_path} ({len(results)} calls, {tok_in:,} in / {tok_out:,} out, {cost_s}; "
+              f"paths {len(check.verified)}/{check.total} verified)", file=sys.stderr)
         return 0
     except grok.GrokError as e:
         print(f"Grok API error: {e}", file=sys.stderr)
@@ -92,6 +156,23 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     finally:
         if cloned is not None:
             collector.cleanup(cloned)
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    text = Path(args.report).read_text(encoding="utf-8")
+    cloned = None
+    try:
+        if collector.is_remote(args.source):
+            cloned = collector.clone(args.source)
+            root = cloned
+        else:
+            root = Path(args.source)
+        result = verify.check(text, collector.list_files(root))
+    finally:
+        if cloned is not None:
+            collector.cleanup(cloned)
+    print(verify.render(result))
+    return 1 if result.missing else 0
 
 
 def cmd_usage(args: argparse.Namespace) -> int:
@@ -108,13 +189,22 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("analyze", help="write a Markdown report for a repo")
     a.add_argument("source", help="GitHub URL or local directory")
     a.add_argument("--model", default=grok.DEFAULT_MODEL)
-    a.add_argument("--budget", type=int, default=200_000, help="max prompt chars")
+    a.add_argument("--budget", type=int, default=200_000,
+                   help="max chars of file content per API call")
+    a.add_argument("--chunks", type=int, default=1,
+                   help="split files into up to N parts, summarize each, then merge "
+                        "(N+1 API calls; default 1 = single call)")
     a.add_argument("--out", default="reports")
     a.add_argument("--dry-run", action="store_true", help="pack files only, no API call")
     a.set_defaults(func=cmd_analyze)
 
     u = sub.add_parser("usage", help="sum tokens and cost from the usage log")
     u.set_defaults(func=cmd_usage)
+
+    c = sub.add_parser("check", help="check file paths cited in an existing report (no API call)")
+    c.add_argument("report", help="Markdown report path")
+    c.add_argument("source", help="GitHub URL or local directory the report is about")
+    c.set_defaults(func=cmd_check)
 
     args = p.parse_args(argv)
     return args.func(args)
