@@ -4,10 +4,68 @@ Point it at a GitHub repository and Grok writes an onboarding report: what the
 project does, how it is put together, the tech stack, concrete risks (with file
 paths), and a few starter issues for new contributors.
 
+It also ships as a **GitHub Action**: every pull request gets a short Grok
+review (what changed, real issues with `file:line`, missing tests) in a single
+comment that is edited in place on each push.
+
 Built on the [xAI Grok API](https://docs.grok.com) Responses endpoint. No
 dependencies beyond the Python standard library and `git`.
 
-## Quick start
+## PR review Action
+
+```yaml
+# .github/workflows/grok-review.yml
+name: Grok review
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: THISISMYCOSMOS/grok-repo-analyzer@main
+        with:
+          xai-api-key: ${{ secrets.XAI_API_KEY }}
+```
+
+Add `XAI_API_KEY` under *Settings → Secrets and variables → Actions*.
+
+**Built to be cheap.** At list prices, a PR with ~5k tokens of diff and a
+~1.5k-token review comes to roughly one cent. The actual cost is shown under
+each review comment.
+
+- Only the diff is sent, never the whole repo.
+- Lockfiles, minified bundles, snapshots, generated code and binaries are dropped.
+- Each file's diff is capped; if the total is still over `max-diff-chars`,
+  the smallest changes are kept so one giant refactor cannot crowd out the rest.
+- Defaults to `grok-4.20-0309-non-reasoning` (no reasoning tokens) with
+  `max_output_tokens` set, and `store: false` so code is not kept server-side.
+- If nothing reviewable is left, no API call is made.
+- Paths the review cites are checked against the diff; unknown ones are flagged.
+
+| Input | Default |
+|---|---|
+| `xai-api-key` | required |
+| `model` | `grok-4.20-0309-non-reasoning` |
+| `max-diff-chars` | `40000` |
+| `max-output-tokens` | `1200` |
+
+Run it locally against any two refs:
+
+```bash
+python -m grok_repo_analyzer review --base main --head my-branch            # prints the review
+python -m grok_repo_analyzer review --base main --head my-branch --dry-run  # trimmed diff only, no API call
+```
+
+## Repository reports
+
+### Quick start
 
 ```bash
 export XAI_API_KEY=...            # PowerShell: $env:XAI_API_KEY="..."
