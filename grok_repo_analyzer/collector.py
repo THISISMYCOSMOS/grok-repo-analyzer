@@ -92,28 +92,90 @@ def list_files(root: Path) -> list[str]:
     return sorted(files)
 
 
-def pack(root: Path, budget_chars: int = 200_000, name: str | None = None) -> PackedRepo:
-    """Build a file tree plus as many file bodies as fit in budget_chars."""
-    all_files = list_files(root)
+def _tree(all_files: list[str]) -> str:
     tree = "\n".join(all_files[:2000])
     if len(all_files) > 2000:
         tree += f"\n... ({len(all_files) - 2000} more files)"
+    return tree
+
+
+def _candidates(root: Path, all_files: list[str]):
+    """Yield (rel, block) for readable text files in priority order, or (rel, None)."""
+    for rel in sorted(all_files, key=_rank):
+        path = root / rel
+        if not _is_text(path) or path.stat().st_size > MAX_FILE_BYTES:
+            yield rel, None
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            yield rel, None
+            continue
+        yield rel, f"\n===== {rel} =====\n{text}\n"
+
+
+@dataclass
+class ChunkedRepo:
+    name: str
+    tree: str
+    files: list[str]
+    chunks: list[str]
+    chunk_files: list[list[str]]
+    skipped: int
+
+
+def pack_chunks(root: Path, chunk_chars: int = 200_000, max_chunks: int = 4,
+                name: str | None = None) -> ChunkedRepo:
+    """Split file bodies into up to max_chunks groups of at most chunk_chars each.
+
+    Files are taken in the same priority order as pack(), so if the repo is too
+    big even for max_chunks, the least important files are the ones dropped.
+    """
+    all_files = list_files(root)
+    bodies: list[list[str]] = []
+    chunk_files: list[list[str]] = []
+    sizes: list[int] = []
+    skipped = 0
+    for rel, block in _candidates(root, all_files):
+        if block is None or len(block) > chunk_chars:
+            skipped += 1
+            continue
+        # First fit: put the file in the earliest chunk with room, else open a new one.
+        slot = next((i for i, s in enumerate(sizes) if s + len(block) <= chunk_chars), None)
+        if slot is None:
+            if len(sizes) >= max_chunks:
+                skipped += 1
+                continue
+            bodies.append([])
+            chunk_files.append([])
+            sizes.append(0)
+            slot = len(sizes) - 1
+        bodies[slot].append(block)
+        chunk_files[slot].append(rel)
+        sizes[slot] += len(block)
+    return ChunkedRepo(
+        name=name or root.resolve().name,
+        tree=_tree(all_files),
+        files=all_files,
+        chunks=["".join(b) for b in bodies],
+        chunk_files=chunk_files,
+        skipped=skipped,
+    )
+
+
+def pack(root: Path, budget_chars: int = 200_000, name: str | None = None) -> PackedRepo:
+    """Build a file tree plus as many file bodies as fit in budget_chars."""
+    all_files = list_files(root)
+    tree = _tree(all_files)
 
     parts: list[str] = []
     included: list[str] = []
     used = len(tree)
     skipped = 0
-    for rel in sorted(all_files, key=_rank):
-        path = root / rel
-        if not _is_text(path) or path.stat().st_size > MAX_FILE_BYTES:
+    for rel, chunk in _candidates(root, all_files):
+        if chunk is None:
             skipped += 1
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            skipped += 1
-            continue
-        chunk = f"\n===== {rel} =====\n{text}\n"
         if used + len(chunk) > budget_chars:
             skipped += 1
             continue
