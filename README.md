@@ -22,6 +22,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  issues: read      # only needed with repo-budget-usd
 jobs:
   review:
     runs-on: ubuntu-latest
@@ -32,6 +33,7 @@ jobs:
       - uses: THISISMYCOSMOS/grok-repo-analyzer@main
         with:
           xai-api-key: ${{ secrets.XAI_API_KEY }}
+          repo-budget-usd: "5"   # optional hard cap for all reviews in this repo
 ```
 
 Add `XAI_API_KEY` under *Settings → Secrets and variables → Actions*.
@@ -55,6 +57,25 @@ each review comment.
 | `model` | `grok-4.20-0309-non-reasoning` |
 | `max-diff-chars` | `40000` |
 | `max-output-tokens` | `1200` |
+| `repo-budget-usd` | empty (no cap) |
+
+### Hard spending caps
+
+Automation should not be able to run up a bill, so both ways of calling Grok
+have a dollar cap that stops API calls before it is crossed:
+
+- **Action** (`repo-budget-usd`): each review comment keeps a hidden running
+  total for its PR. Before calling Grok, the Action adds up those totals across
+  every PR in the repo. If that sum plus the worst case for one review ($0.02)
+  would exceed the cap, it skips the call and says so in the comment.
+- **Local CLI** (`--local-budget-usd`, default `0.50`): before each API call the
+  usage log is summed, with a worst-case reserve of $0.30 per `analyze` call and
+  $0.02 per `review`. Over the cap, the command exits with code 3 and makes no call.
+
+This repo runs with `repo-budget-usd: "3.5"` plus the $0.50 local default, so
+this tool cannot spend more than $4 in total. (The Action reads past spend from
+its own comments, so deleting a review comment also removes its cost from the
+count. For a cap that covers everything, also set a limit in the xAI console.)
 
 Run it locally against any two refs:
 
@@ -135,6 +156,7 @@ python -m grok_repo_analyzer usage
 | `--out` | `reports` | Where Markdown reports are written |
 | `--dry-run` | off | List packed files, skip the API call |
 | `--log` | `usage/usage_log.jsonl` | Usage log path (goes before the subcommand) |
+| `--local-budget-usd` | `0.50` | Refuse API calls past this local spend (goes before the subcommand) |
 
 ## Tests
 
