@@ -18,6 +18,11 @@ inputs:
   max-output-tokens:
     description: Cap on the review length in tokens.
     default: "1200"
+  repo-budget-usd:
+    description: >
+      Hard cap in USD for all Grok reviews in this repo combined. Once review comments
+      add up to this, no more API calls are made. Empty means no cap.
+    default: ""
   github-token:
     description: Token used to post the comment.
     default: ${{ github.token }}
@@ -39,3 +44,4 @@ runs:
         --model "${{ inputs.model }}"
         --max-diff-chars "${{ inputs.max-diff-chars }}"
         --max-output-tokens "${{ inputs.max-output-tokens }}"
+        ${{ inputs.repo-budget-usd != '' && format('--repo-budget-usd {0}', inputs.repo-budget-usd) || '' }}
