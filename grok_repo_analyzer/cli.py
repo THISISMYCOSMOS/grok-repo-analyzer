@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import collector, diffs, github, grok, review, verify
+from . import budget, collector, diffs, github, grok, review, verify
 
 SYSTEM_PROMPT = """You are a senior engineer reviewing an unfamiliar repository.
 You receive the file tree and the contents of the most important files.
@@ -58,7 +58,7 @@ def _analyze_single(args, root: Path, name: str, source: str):
             print(rel)
         return None, ""
     user = f"Repository: {name}\n\n# File tree\n{packed.tree}\n\n# Files\n{packed.body}"
-    result = grok.ask(SYSTEM_PROMPT, user, model=args.model)
+    result = _ask_local(args, SYSTEM_PROMPT, user)
     grok.log_usage(result, "analyze", source, Path(args.log))
     return [result], result.text
 
@@ -81,7 +81,7 @@ def _analyze_chunked(args, root: Path, name: str, source: str):
     for i, body in enumerate(repo.chunks, 1):
         user = (f"Repository: {name} (part {i} of {len(repo.chunks)})\n\n"
                 f"# File tree\n{repo.tree}\n\n# Files in this part\n{body}")
-        r = grok.ask(CHUNK_PROMPT, user, model=args.model)
+        r = _ask_local(args, CHUNK_PROMPT, user)
         grok.log_usage(r, f"analyze-chunk-{i}", source, Path(args.log))
         print(f"  chunk {i}/{len(repo.chunks)}: {r.input_tokens:,} in / {r.output_tokens:,} out",
               file=sys.stderr)
@@ -91,7 +91,7 @@ def _analyze_chunked(args, root: Path, name: str, source: str):
     user = (f"Repository: {name}\n\n# File tree\n{repo.tree}\n\n"
             f"# Notes written by reviewers who each read part of the files\n\n"
             + "\n\n".join(notes))
-    final = grok.ask(SYSTEM_PROMPT, user, model=args.model)
+    final = _ask_local(args, SYSTEM_PROMPT, user)
     grok.log_usage(final, "analyze-merge", source, Path(args.log))
     results.append(final)
     return results, final.text
@@ -154,6 +154,9 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     except grok.GrokError as e:
         print(f"Grok API error: {e}", file=sys.stderr)
         return 1
+    except budget.BudgetExceeded as e:
+        print(e, file=sys.stderr)
+        return 3
     finally:
         if cloned is not None:
             collector.cleanup(cloned)
@@ -193,29 +196,77 @@ def cmd_review(args: argparse.Namespace) -> int:
         print(trimmed.text)
         return 0
 
+    if not args.post:
+        try:
+            _check_local_budget(args, budget.REVIEW_RESERVE_USD)
+        except budget.BudgetExceeded as e:
+            print(e, file=sys.stderr)
+            return 3
+        try:
+            rv = review.run(trimmed, title, description, model=args.model,
+                            max_output_tokens=args.max_output_tokens)
+        except grok.GrokError as e:
+            print(f"Grok API error: {e}", file=sys.stderr)
+            return 1
+        _log_review(rv, args, base, head)
+        print(rv.body)
+        return 0
+
+    token = os.environ.get("GITHUB_TOKEN")
+    repo = os.environ.get("GITHUB_REPOSITORY")
+    if not token or not repo:
+        print("GITHUB_TOKEN and GITHUB_REPOSITORY are required with --post", file=sys.stderr)
+        return 2
+    existing = github.find_pr_comment(repo, pr["number"], review.MARKER, token)
+    pr_total = budget.comment_cost(existing["body"]) if existing else 0.0
+
+    if args.repo_budget_usd is not None:
+        spent = sum(budget.comment_cost(c["body"])
+                    for c in github.repo_comments_with(repo, review.MARKER, token))
+        print(f"repo spend so far: ${spent:.4f} of ${args.repo_budget_usd:.2f}", file=sys.stderr)
+        try:
+            budget.check(spent, budget.REVIEW_RESERVE_USD, args.repo_budget_usd, "repo")
+        except budget.BudgetExceeded as e:
+            print(e, file=sys.stderr)
+            body = budget.with_total(review.render_budget(str(e)), pr_total)
+            github.upsert_comment(repo, pr["number"], body, review.MARKER, token)
+            return 0
+
     try:
         rv = review.run(trimmed, title, description, model=args.model,
                         max_output_tokens=args.max_output_tokens)
     except grok.GrokError as e:
         print(f"Grok API error: {e}", file=sys.stderr)
         return 1
+    _log_review(rv, args, base, head)
     if rv.result is not None:
-        grok.log_usage(rv.result, "review", f"{base}...{head}", Path(args.log))
-        cost = f"${rv.result.cost_usd:.4f}" if rv.result.cost_usd is not None else "n/a"
-        print(f"review: {rv.result.input_tokens:,} in / {rv.result.output_tokens:,} out, {cost}",
-              file=sys.stderr)
-
-    if args.post:
-        token = os.environ.get("GITHUB_TOKEN")
-        repo = os.environ.get("GITHUB_REPOSITORY")
-        if not token or not repo:
-            print("GITHUB_TOKEN and GITHUB_REPOSITORY are required with --post", file=sys.stderr)
-            return 2
-        url = github.upsert_comment(repo, pr["number"], rv.body, review.MARKER, token)
-        print(f"comment: {url}", file=sys.stderr)
-    else:
-        print(rv.body)
+        # Unknown cost counts as the worst case so the cap stays conservative.
+        cost = rv.result.cost_usd
+        pr_total += cost if cost is not None else budget.REVIEW_RESERVE_USD
+    url = github.upsert_comment(repo, pr["number"], budget.with_total(rv.body, pr_total),
+                                review.MARKER, token)
+    print(f"comment: {url}", file=sys.stderr)
     return 0
+
+
+def _log_review(rv, args, base: str, head: str) -> None:
+    if rv.result is None:
+        return
+    grok.log_usage(rv.result, "review", f"{base}...{head}", Path(args.log))
+    cost = f"${rv.result.cost_usd:.4f}" if rv.result.cost_usd is not None else "n/a"
+    print(f"review: {rv.result.input_tokens:,} in / {rv.result.output_tokens:,} out, {cost}",
+          file=sys.stderr)
+
+
+def _ask_local(args, system: str, user: str) -> grok.GrokResult:
+    """One analyze call, refused if it could push the local log past its cap."""
+    _check_local_budget(args, budget.ANALYZE_RESERVE_USD)
+    return grok.ask(system, user, model=args.model)
+
+
+def _check_local_budget(args, reserve: float) -> None:
+    spent = grok.summarize_log(Path(args.log))["cost_usd"]
+    budget.check(spent, reserve, args.local_budget_usd, "local")
 
 
 def cmd_usage(args: argparse.Namespace) -> int:
@@ -227,6 +278,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="grok-repo-analyzer",
                                 description="Analyze a GitHub repository with Grok.")
     p.add_argument("--log", default="usage/usage_log.jsonl", help="API usage log path")
+    p.add_argument("--local-budget-usd", type=float, default=0.50,
+                   help="refuse local API calls once the usage log reaches this (default 0.50)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     a = sub.add_parser("analyze", help="write a Markdown report for a repo")
@@ -253,6 +306,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--max-diff-chars", type=int, default=40_000)
     r.add_argument("--max-output-tokens", type=int, default=1200)
     r.add_argument("--post", action="store_true", help="post/update the PR comment")
+    r.add_argument("--repo-budget-usd", type=float, default=None,
+                   help="with --post: stop reviewing once all review comments in the repo "
+                        "add up to this many dollars")
     r.add_argument("--dry-run", action="store_true", help="print the trimmed diff, no API call")
     r.set_defaults(func=cmd_review)
 

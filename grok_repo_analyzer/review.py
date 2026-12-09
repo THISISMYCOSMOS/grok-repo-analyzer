@@ -78,6 +78,11 @@ def render(result: grok.GrokResult, check: verify.PathCheck, diff: TrimmedDiff) 
     return "\n".join(lines) + "\n"
 
 
+def render_budget(message: str) -> str:
+    return "\n".join([MARKER, "## Grok review", "",
+                      f"Skipped: {message}. Raise `repo-budget-usd` to resume reviews."]) + "\n"
+
+
 def render_skip(diff: TrimmedDiff) -> str:
     lines = [MARKER, "## Grok review", "",
              "Nothing to review after filtering (no API call was made)."]

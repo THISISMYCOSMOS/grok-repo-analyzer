@@ -158,6 +158,7 @@ class ReviewCommandTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env), \
                  mock.patch.object(diffs, "git_diff", return_value=file_diff("src/app.py")) as gd, \
                  mock.patch.object(grok, "ask", fake), \
+                 mock.patch.object(github, "find_pr_comment", return_value=None), \
                  mock.patch.object(github, "upsert_comment", return_value="u") as up:
                 code = cli.main(["--log", str(Path(d, "u.jsonl")), "review", "--post"])
             self.assertEqual(code, 0)
