@@ -85,6 +85,13 @@ class ParseTests(unittest.TestCase):
                                          "### not an issue\n- nor this\n```\nThen test it.")
         self.assertEqual(drafts[1].body, "~~~~\n```\n## still code\n~~~~\nCache it.")
 
+    def test_inline_code_at_line_start_does_not_open_a_fence(self):
+        text = ("## Suggested first issues\n\n### Document fences\n"
+                "```example``` is the literal syntax to document.\n\n### Second\nx\n\n"
+                "## Path check\n\nNot found:\n\n- `ghost.py`\n")
+        self.assertEqual([d.title for d in issues.parse(text)], ["Document fences", "Second"])
+        self.assertEqual(issues.missing_paths(text), {"ghost.py"})
+
     def test_heading_items_and_missing_section(self):
         text = "## Suggested first issues\n\n### Speed up startup\nCache the config.\n"
         self.assertEqual([(d.title, d.body) for d in issues.parse(text)],

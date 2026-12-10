@@ -32,7 +32,9 @@ def _with_fences(lines):
     for line in lines:
         m = _FENCE.match(line)
         if fence is None:
-            if m:
+            # A backtick fence's info string cannot contain backticks, so
+            # "```x``` is inline code" at the start of a line opens nothing.
+            if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
                 fence = m.group(1)
             yield line, fence is not None
         else:
