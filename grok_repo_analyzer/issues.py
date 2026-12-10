@@ -12,7 +12,7 @@ SECTION = "Suggested first issues"
 
 _HEADING = re.compile(r"^##\s+(.+?)\s*$")
 # "1. **Title**", "2) Title", "- **Title** rest", "### Title"
-_ITEM = re.compile(r"^(?:\d+[.)]|[-*]|###)\s+(.+)$")
+_ITEM = re.compile(r"^(\d+[.)]|[-*]|###)\s+(.+)$")
 _BOLD = re.compile(r"^\*\*(.+?)\*\*[\s:.\-–—]*(.*)$")
 _SOURCE = re.compile(r"^- Source:\s*(\S+)", re.MULTILINE)
 _MISSING_ITEM = re.compile(r"^- `([^`]+)`$")
@@ -46,12 +46,20 @@ def missing_paths(text: str) -> set[str]:
 
 
 def parse(text: str) -> list[IssueDraft]:
-    """Split the section into one draft per top-level list item or ### heading."""
+    """Split the section into one draft per top-level item.
+
+    The first item fixes the style (### heading, numbered or bulleted); lines in
+    any other style are body text, so a list inside an issue stays in that issue.
+    """
     items: list[tuple[str, list[str]]] = []
+    style = None
     for line in _section(text, SECTION):
         m = _ITEM.match(line) if line[:1] not in (" ", "\t") else None
-        if m:
-            head = m.group(1).strip()
+        kind = _kind(m.group(1)) if m else None
+        if kind and style is None:
+            style = kind
+        if kind and kind == style:
+            head = m.group(2).strip()
             b = _BOLD.match(head)
             title, rest = (b.group(1).strip(), b.group(2).strip()) if b else (head, "")
             items.append((title, [rest] if rest else []))
@@ -66,6 +74,12 @@ def parse(text: str) -> list[IssueDraft]:
         drafts.append(IssueDraft(title.strip("* "), body,
                                  [p for p in cited if p in missing]))
     return drafts
+
+
+def _kind(marker: str) -> str:
+    if marker == "###":
+        return "heading"
+    return "bullet" if marker in "-*" else "number"
 
 
 def source_of(text: str) -> str | None:

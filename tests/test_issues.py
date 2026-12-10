@@ -25,7 +25,7 @@ REPORT = """# Repository report: demo
 
 2) Fix typo in README: the install command is wrong.
 
-- **Document `src/ghost.py`** Explain what it does.
+3. **Document `src/ghost.py`** Explain what it does.
 
 ## Path check
 
@@ -59,6 +59,20 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(drafts[2].unverified_paths, ["src/ghost.py"])
         self.assertIn("**Check first:** `src/ghost.py`",
                       issues.render_body(drafts[2], issues.source_of(REPORT)))
+
+    def test_lists_inside_heading_items_stay_in_the_body(self):
+        text = ("## Suggested first issues\n\n### Add regression tests\nCover these cases:\n"
+                "- Empty input\n- Invalid input\n\n### Speed up startup\nCache it.\n")
+        drafts = issues.parse(text)
+        self.assertEqual([d.title for d in drafts], ["Add regression tests", "Speed up startup"])
+        self.assertEqual(drafts[0].body, "Cover these cases:\n- Empty input\n- Invalid input")
+
+    def test_bullets_inside_numbered_items_stay_in_the_body(self):
+        text = ("## Suggested first issues\n\n1. **Add tests**\nCases:\n- empty\n- invalid\n"
+                "2. **Fix typo**\n")
+        drafts = issues.parse(text)
+        self.assertEqual([d.title for d in drafts], ["Add tests", "Fix typo"])
+        self.assertEqual(drafts[0].body, "Cases:\n- empty\n- invalid")
 
     def test_heading_items_and_missing_section(self):
         text = "## Suggested first issues\n\n### Speed up startup\nCache the config.\n"
