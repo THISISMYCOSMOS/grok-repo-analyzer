@@ -92,6 +92,14 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([d.title for d in issues.parse(text)], ["Document fences", "Second"])
         self.assertEqual(issues.missing_paths(text), {"ghost.py"})
 
+    def test_unclosed_or_tab_indented_fence_does_not_swallow_later_issues(self):
+        for opener in ("\t```python", "```python"):
+            text = ("## Suggested first issues\n\n### First\n" + opener + "\nx = 1\n\n"
+                    "### Second\ny\n\n## Path check\n\nNot found:\n\n- `ghost.py`\n")
+            with self.subTest(opener=opener):
+                self.assertEqual([d.title for d in issues.parse(text)], ["First", "Second"])
+                self.assertEqual(issues.missing_paths(text), {"ghost.py"})
+
     def test_heading_items_and_missing_section(self):
         text = "## Suggested first issues\n\n### Speed up startup\nCache the config.\n"
         self.assertEqual([(d.title, d.body) for d in issues.parse(text)],

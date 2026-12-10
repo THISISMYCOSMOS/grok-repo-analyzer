@@ -16,7 +16,7 @@ _ITEM = re.compile(r"^(\d+[.)]|[-*]|###)\s+(.+)$")
 _BOLD = re.compile(r"^\*\*(.+?)\*\*[\s:.\-–—]*(.*)$")
 _SOURCE = re.compile(r"^- Source:\s*(\S+)", re.MULTILINE)
 _MISSING_ITEM = re.compile(r"^- `([^`]+)`$")
-_FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 
 
 @dataclass
@@ -26,22 +26,40 @@ class IssueDraft:
     unverified_paths: list[str] = field(default_factory=list)
 
 
+def _opens(line: str) -> str | None:
+    m = _FENCE.match(line)
+    # A backtick fence's info string cannot contain backticks, so
+    # "```x``` is inline code" at the start of a line opens nothing.
+    if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
+        return m.group(1)
+    return None
+
+
+def _closes(line: str, fence: str) -> bool:
+    m = _FENCE.match(line)
+    return bool(m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence)
+                and not line.strip().lstrip(fence[0]))
+
+
 def _with_fences(lines):
-    """Yield (line, in_code); fence lines themselves count as code."""
-    fence = None
-    for line in lines:
-        m = _FENCE.match(line)
-        if fence is None:
-            # A backtick fence's info string cannot contain backticks, so
-            # "```x``` is inline code" at the start of a line opens nothing.
-            if m and not (m.group(1)[0] == "`" and "`" in line[m.end():]):
-                fence = m.group(1)
-            yield line, fence is not None
-        else:
-            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
-                    and not line.strip().lstrip(fence[0]):
-                fence = None
+    """Yield (line, in_code); fence lines themselves count as code.
+
+    A fence with no closing line is treated as plain text, so a stray or
+    misread opener can never swallow the rest of the report.
+    """
+    lines = list(lines)
+    i = 0
+    while i < len(lines):
+        fence = _opens(lines[i])
+        end = next((j for j in range(i + 1, len(lines)) if _closes(lines[j], fence)),
+                   None) if fence else None
+        if end is None:
+            yield lines[i], False
+            i += 1
+            continue
+        for line in lines[i:end + 1]:
             yield line, True
+        i = end + 1
 
 
 def _section(text: str, name: str) -> list[str]:
