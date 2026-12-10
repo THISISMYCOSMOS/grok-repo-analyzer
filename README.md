@@ -139,6 +139,27 @@ python -m grok_repo_analyzer check reports/pallets-itsdangerous.md https://githu
 # exit code 1 if any cited path is missing
 ```
 
+### Turn suggested issues into drafts (no API call)
+
+```bash
+python -m grok_repo_analyzer issues reports/pallets-itsdangerous.md          # Markdown drafts
+python -m grok_repo_analyzer issues reports/pallets-itsdangerous.md --json   # [{"title", "body"}, ...]
+```
+
+Each item under "Suggested first issues" becomes one draft with a title and a
+body ready to paste into a new GitHub issue. If an item cites a path that the
+report's Path check could not find, the draft says so at the top, so a
+hallucinated file never reaches an issue tracker unnoticed. To file them with
+the GitHub CLI:
+
+```bash
+python -m grok_repo_analyzer issues reports/pallets-itsdangerous.md --json \
+  | jq -c '.[]' | while read -r i; do
+      gh issue create -R pallets/itsdangerous \
+        --title "$(jq -r .title <<<"$i")" --body "$(jq -r .body <<<"$i")"
+    done
+```
+
 ### Usage log
 
 ```bash
@@ -166,7 +187,5 @@ python -m unittest discover -s tests -v
 
 ## Roadmap
 
-- `issues` command: turn the "Suggested first issues" section into ready-to-file
-  GitHub issue drafts.
 - `readme` command: draft a README for repos that lack one.
 - Cache packed repos by commit SHA so re-runs only pay for new questions.

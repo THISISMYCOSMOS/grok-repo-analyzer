@@ -9,7 +9,7 @@ import re
 import sys
 from pathlib import Path
 
-from . import budget, collector, diffs, github, grok, review, verify
+from . import budget, collector, diffs, github, grok, issues, review, verify
 
 SYSTEM_PROMPT = """You are a senior engineer reviewing an unfamiliar repository.
 You receive the file tree and the contents of the most important files.
@@ -179,6 +179,24 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 1 if result.missing else 0
 
 
+def cmd_issues(args: argparse.Namespace) -> int:
+    text = Path(args.report).read_text(encoding="utf-8")
+    drafts = issues.parse(text)
+    if not drafts:
+        print(f'no "{issues.SECTION}" items found in {args.report}', file=sys.stderr)
+        return 1
+    source = issues.source_of(text)
+    if args.json:
+        print(json.dumps([{"title": d.title, "body": issues.render_body(d, source)}
+                          for d in drafts], indent=2, ensure_ascii=False))
+    else:
+        print(issues.render_markdown(drafts, source), end="")
+    flagged = sum(1 for d in drafts if d.unverified_paths)
+    note = f", {flagged} with paths the report could not verify" if flagged else ""
+    print(f"{len(drafts)} issue drafts{note}", file=sys.stderr)
+    return 0
+
+
 def cmd_review(args: argparse.Namespace) -> int:
     pr = None
     if args.base is None or args.post:
@@ -316,6 +334,13 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("report", help="Markdown report path")
     c.add_argument("source", help="GitHub URL or local directory the report is about")
     c.set_defaults(func=cmd_check)
+
+    i = sub.add_parser("issues",
+                       help="turn a report's suggested first issues into drafts (no API call)")
+    i.add_argument("report", help="Markdown report path")
+    i.add_argument("--json", action="store_true",
+                   help="print a JSON list of {title, body} for scripting")
+    i.set_defaults(func=cmd_issues)
 
     args = p.parse_args(argv)
     return args.func(args)
