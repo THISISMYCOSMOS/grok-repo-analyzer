@@ -16,6 +16,7 @@ _ITEM = re.compile(r"^(\d+[.)]|[-*]|###)\s+(.+)$")
 _BOLD = re.compile(r"^\*\*(.+?)\*\*[\s:.\-–—]*(.*)$")
 _SOURCE = re.compile(r"^- Source:\s*(\S+)", re.MULTILINE)
 _MISSING_ITEM = re.compile(r"^- `([^`]+)`$")
+_FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 
 
 @dataclass
@@ -25,10 +26,26 @@ class IssueDraft:
     unverified_paths: list[str] = field(default_factory=list)
 
 
+def _with_fences(lines):
+    """Yield (line, in_code); fence lines themselves count as code."""
+    fence = None
+    for line in lines:
+        m = _FENCE.match(line)
+        if fence is None:
+            if m:
+                fence = m.group(1)
+            yield line, fence is not None
+        else:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) \
+                    and not line.strip().lstrip(fence[0]):
+                fence = None
+            yield line, True
+
+
 def _section(text: str, name: str) -> list[str]:
     lines, inside = [], False
-    for line in text.splitlines():
-        m = _HEADING.match(line)
+    for line, in_code in _with_fences(text.splitlines()):
+        m = None if in_code else _HEADING.match(line)
         if m:
             if inside:
                 break
@@ -53,8 +70,8 @@ def parse(text: str) -> list[IssueDraft]:
     """
     items: list[tuple[str, list[str]]] = []
     style = None
-    for line in _section(text, SECTION):
-        m = _ITEM.match(line) if line[:1] not in (" ", "\t") else None
+    for line, in_code in _with_fences(_section(text, SECTION)):
+        m = _ITEM.match(line) if not in_code and line[:1] not in (" ", "\t") else None
         kind = _kind(m.group(1)) if m else None
         if kind and style is None:
             style = kind

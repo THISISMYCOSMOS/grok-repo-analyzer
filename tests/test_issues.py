@@ -74,6 +74,17 @@ class ParseTests(unittest.TestCase):
         self.assertEqual([d.title for d in drafts], ["Add tests", "Fix typo"])
         self.assertEqual(drafts[0].body, "Cases:\n- empty\n- invalid")
 
+    def test_headings_and_items_inside_code_fences_are_body_text(self):
+        text = ("## Suggested first issues\n\n### Split config loading\nExample:\n"
+                "```python\n## Load configuration\n### not an issue\n- nor this\n```\n"
+                "Then test it.\n\n### Speed up startup\n~~~~\n```\n## still code\n~~~~\n"
+                "Cache it.\n\n## Path check\n")
+        drafts = issues.parse(text)
+        self.assertEqual([d.title for d in drafts], ["Split config loading", "Speed up startup"])
+        self.assertEqual(drafts[0].body, "Example:\n```python\n## Load configuration\n"
+                                         "### not an issue\n- nor this\n```\nThen test it.")
+        self.assertEqual(drafts[1].body, "~~~~\n```\n## still code\n~~~~\nCache it.")
+
     def test_heading_items_and_missing_section(self):
         text = "## Suggested first issues\n\n### Speed up startup\nCache the config.\n"
         self.assertEqual([(d.title, d.body) for d in issues.parse(text)],
