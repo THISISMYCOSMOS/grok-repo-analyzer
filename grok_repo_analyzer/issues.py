@@ -1,0 +1,91 @@
+"""Turn a report's "Suggested first issues" section into issue drafts (no API call)."""
+
+from __future__ import annotations
+
+import re
+import textwrap
+from dataclasses import dataclass, field
+
+from . import verify
+
+SECTION = "Suggested first issues"
+
+_HEADING = re.compile(r"^##\s+(.+?)\s*$")
+# "1. **Title**", "2) Title", "- **Title** rest", "### Title"
+_ITEM = re.compile(r"^(?:\d+[.)]|[-*]|###)\s+(.+)$")
+_BOLD = re.compile(r"^\*\*(.+?)\*\*[\s:.\-–—]*(.*)$")
+_SOURCE = re.compile(r"^- Source:\s*(\S+)", re.MULTILINE)
+_MISSING_ITEM = re.compile(r"^- `([^`]+)`$")
+
+
+@dataclass
+class IssueDraft:
+    title: str
+    body: str
+    unverified_paths: list[str] = field(default_factory=list)
+
+
+def _section(text: str, name: str) -> list[str]:
+    lines, inside = [], False
+    for line in text.splitlines():
+        m = _HEADING.match(line)
+        if m:
+            if inside:
+                break
+            inside = m.group(1).strip().lower() == name.lower()
+            continue
+        if inside:
+            lines.append(line)
+    return lines
+
+
+def missing_paths(text: str) -> set[str]:
+    """Paths the report's own Path check could not find in the repository."""
+    return {m.group(1) for line in _section(text, "Path check")
+            if (m := _MISSING_ITEM.match(line.strip()))}
+
+
+def parse(text: str) -> list[IssueDraft]:
+    """Split the section into one draft per top-level list item or ### heading."""
+    items: list[tuple[str, list[str]]] = []
+    for line in _section(text, SECTION):
+        m = _ITEM.match(line) if line[:1] not in (" ", "\t") else None
+        if m:
+            head = m.group(1).strip()
+            b = _BOLD.match(head)
+            title, rest = (b.group(1).strip(), b.group(2).strip()) if b else (head, "")
+            items.append((title, [rest] if rest else []))
+        elif items:
+            items[-1][1].append(line)
+
+    missing = missing_paths(text)
+    drafts = []
+    for title, body_lines in items:
+        body = textwrap.dedent("\n".join(body_lines)).strip()
+        cited = verify.cited_paths(title + "\n" + body)
+        drafts.append(IssueDraft(title.strip("* "), body,
+                                 [p for p in cited if p in missing]))
+    return drafts
+
+
+def source_of(text: str) -> str | None:
+    m = _SOURCE.search(text)
+    return m.group(1) if m else None
+
+
+def render_body(draft: IssueDraft, source: str | None) -> str:
+    parts = [draft.body or "_No description in the report._"]
+    if draft.unverified_paths:
+        paths = ", ".join(f"`{p}`" for p in draft.unverified_paths)
+        parts.append(f"> **Check first:** {paths} could not be found in the repository "
+                     "when the report was written.")
+    origin = f" for {source}" if source else ""
+    parts.append(f"<sub>Drafted from a Grok repository report{origin}.</sub>")
+    return "\n\n".join(parts)
+
+
+def render_markdown(drafts: list[IssueDraft], source: str | None) -> str:
+    out = []
+    for i, d in enumerate(drafts, 1):
+        out.append(f"## Issue {i}: {d.title}\n\n{render_body(d, source)}")
+    return "\n\n---\n\n".join(out) + "\n"
