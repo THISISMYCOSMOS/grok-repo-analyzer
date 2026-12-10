@@ -1,0 +1,97 @@
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from grok_repo_analyzer import issues
+from grok_repo_analyzer.cli import main
+
+REPORT = """# Repository report: demo
+
+- Source: https://github.com/acme/demo
+- Model: grok-4.7
+
+## Risks and smells
+
+1. **Not an issue** `src/app.py` is untested.
+
+## Suggested first issues
+
+1. **Add tests for `src/app.py`**
+   Cover the `main` entry point.
+   Use `tests/test_app.py`.
+
+2) Fix typo in README: the install command is wrong.
+
+- **Document `src/ghost.py`** Explain what it does.
+
+## Path check
+
+2/3 cited paths exist in the repository.
+
+Not found (treat claims that rely on these with suspicion):
+
+- `src/ghost.py`
+"""
+
+
+class ParseTests(unittest.TestCase):
+    def test_one_draft_per_item_only_from_the_section(self):
+        drafts = issues.parse(REPORT)
+        self.assertEqual([d.title for d in drafts], [
+            "Add tests for `src/app.py`",
+            "Fix typo in README: the install command is wrong.",
+            "Document `src/ghost.py`",
+        ])
+
+    def test_continuation_lines_are_dedented_into_the_body(self):
+        d = issues.parse(REPORT)[0]
+        self.assertEqual(d.body, "Cover the `main` entry point.\nUse `tests/test_app.py`.")
+
+    def test_text_after_bold_title_starts_the_body(self):
+        self.assertEqual(issues.parse(REPORT)[2].body, "Explain what it does.")
+
+    def test_paths_the_report_could_not_verify_are_flagged(self):
+        drafts = issues.parse(REPORT)
+        self.assertEqual(drafts[0].unverified_paths, [])
+        self.assertEqual(drafts[2].unverified_paths, ["src/ghost.py"])
+        self.assertIn("**Check first:** `src/ghost.py`",
+                      issues.render_body(drafts[2], issues.source_of(REPORT)))
+
+    def test_heading_items_and_missing_section(self):
+        text = "## Suggested first issues\n\n### Speed up startup\nCache the config.\n"
+        self.assertEqual([(d.title, d.body) for d in issues.parse(text)],
+                         [("Speed up startup", "Cache the config.")])
+        self.assertEqual(issues.parse("## Summary\nnothing\n"), [])
+
+
+class CommandTests(unittest.TestCase):
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_json_output_carries_source(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "r.md"
+            path.write_text(REPORT, encoding="utf-8")
+            code, out, err = self.run_cli("issues", str(path), "--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(len(data), 3)
+        self.assertIn("https://github.com/acme/demo", data[0]["body"])
+        self.assertIn("1 with paths the report could not verify", err)
+
+    def test_report_without_section_exits_1(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "r.md"
+            path.write_text("## Summary\nok\n", encoding="utf-8")
+            code, out, _ = self.run_cli("issues", str(path))
+        self.assertEqual((code, out), (1, ""))
+
+
+if __name__ == "__main__":
+    unittest.main()
