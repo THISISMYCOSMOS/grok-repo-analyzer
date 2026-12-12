@@ -132,6 +132,22 @@ class CommandTests(unittest.TestCase):
             code, out, _ = self.run_cli("issues", str(path))
         self.assertEqual((code, out), (1, ""))
 
+    def test_missing_report_exits_2_without_traceback(self):
+        for cmd in (["issues", "no-such-report.md"],
+                    ["check", "no-such-report.md", "."]):
+            with self.subTest(cmd=cmd[0]):
+                code, out, err = self.run_cli(*cmd)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("cannot read report no-such-report.md", err)
+
+    def test_check_against_missing_directory_exits_2(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "r.md"
+            path.write_text(REPORT, encoding="utf-8")
+            code, out, err = self.run_cli("check", str(path), str(Path(d) / "gone"))
+        self.assertEqual((code, out), (2, ""))
+        self.assertIn("not a directory", err)
+
 
 if __name__ == "__main__":
     unittest.main()

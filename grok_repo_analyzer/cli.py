@@ -162,8 +162,18 @@ def cmd_analyze(args: argparse.Namespace) -> int:
             collector.cleanup(cloned)
 
 
+def _read_report(path: str) -> str | None:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except OSError as e:
+        print(f"cannot read report {path}: {e.strerror or e}", file=sys.stderr)
+        return None
+
+
 def cmd_check(args: argparse.Namespace) -> int:
-    text = Path(args.report).read_text(encoding="utf-8")
+    text = _read_report(args.report)
+    if text is None:
+        return 2
     cloned = None
     try:
         if collector.is_remote(args.source):
@@ -171,6 +181,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             root = cloned
         else:
             root = Path(args.source)
+            if not root.is_dir():
+                # An empty file list would report every cited path as missing.
+                print(f"not a directory: {args.source}", file=sys.stderr)
+                return 2
         result = verify.check(text, collector.list_files(root))
     finally:
         if cloned is not None:
@@ -180,7 +194,9 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def cmd_issues(args: argparse.Namespace) -> int:
-    text = Path(args.report).read_text(encoding="utf-8")
+    text = _read_report(args.report)
+    if text is None:
+        return 2
     drafts = issues.parse(text)
     if not drafts:
         print(f'no "{issues.SECTION}" items found in {args.report}', file=sys.stderr)
