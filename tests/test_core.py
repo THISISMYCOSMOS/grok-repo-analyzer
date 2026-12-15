@@ -78,6 +78,10 @@ class SlugTests(unittest.TestCase):
         self.assertEqual(_slug("https://github.com/psf/requests.git"), "psf-requests")
         self.assertEqual(_slug("https://github.com/psf/requests/"), "psf-requests")
 
+    def test_ssh_url_names_the_report_like_https(self):
+        self.assertEqual(_slug("git@github.com:psf/requests.git"), "psf-requests")
+        self.assertEqual(_slug("git@github.com:psf/requests"), "psf-requests")
+
 
 class CloneErrorTests(unittest.TestCase):
     def test_failed_clone_raises_clone_error_and_leaves_no_temp_dir(self):

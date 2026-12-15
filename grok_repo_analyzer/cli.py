@@ -99,7 +99,9 @@ def _analyze_chunked(args, root: Path, name: str, source: str):
 
 def _slug(source: str) -> str:
     s = source.rstrip("/").removesuffix(".git")
-    s = s.split("/")[-2] + "-" + s.split("/")[-1] if "/" in s else s
+    # "git@host:owner/repo" separates host and path with ":", not "/".
+    parts = re.split(r"[/:]", s) if collector.is_remote(s) else s.split("/")
+    s = parts[-2] + "-" + parts[-1] if len(parts) > 1 else s
     return re.sub(r"[^A-Za-z0-9._-]+", "-", s).strip("-") or "repo"
 
 
