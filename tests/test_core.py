@@ -79,5 +79,33 @@ class SlugTests(unittest.TestCase):
         self.assertEqual(_slug("https://github.com/psf/requests/"), "psf-requests")
 
 
+class CloneErrorTests(unittest.TestCase):
+    def test_failed_clone_raises_clone_error_and_leaves_no_temp_dir(self):
+        before = set(Path(tempfile.gettempdir()).glob("gra-*"))
+        with tempfile.TemporaryDirectory() as d:
+            url = (Path(d) / "missing-repo").as_uri()
+            with self.assertRaises(collector.CloneError) as ctx:
+                collector.clone(url)
+        self.assertIn("could not clone", str(ctx.exception))
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob("gra-*")), before)
+
+    def test_check_with_unclonable_url_exits_2(self):
+        import io
+        from contextlib import redirect_stderr
+        from unittest import mock
+        from grok_repo_analyzer.cli import main
+
+        with tempfile.TemporaryDirectory() as d:
+            report = Path(d) / "r.md"
+            report.write_text("## Summary\nok\n", encoding="utf-8")
+            err = io.StringIO()
+            with mock.patch.object(collector, "clone",
+                                   side_effect=collector.CloneError("could not clone x: nope")), \
+                    redirect_stderr(err):
+                code = main(["check", str(report), "https://example.invalid/x/y"])
+        self.assertEqual(code, 2)
+        self.assertIn("could not clone x: nope", err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

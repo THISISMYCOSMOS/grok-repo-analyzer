@@ -157,6 +157,9 @@ def cmd_analyze(args: argparse.Namespace) -> int:
     except budget.BudgetExceeded as e:
         print(e, file=sys.stderr)
         return 3
+    except collector.CloneError as e:
+        print(e, file=sys.stderr)
+        return 2
     finally:
         if cloned is not None:
             collector.cleanup(cloned)
@@ -186,6 +189,9 @@ def cmd_check(args: argparse.Namespace) -> int:
                 print(f"not a directory: {args.source}", file=sys.stderr)
                 return 2
         result = verify.check(text, collector.list_files(root))
+    except collector.CloneError as e:
+        print(e, file=sys.stderr)
+        return 2
     finally:
         if cloned is not None:
             collector.cleanup(cloned)
