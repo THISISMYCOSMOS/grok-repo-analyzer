@@ -48,13 +48,21 @@ def is_remote(source: str) -> bool:
     return source.startswith(("https://", "http://", "git@"))
 
 
+class CloneError(RuntimeError):
+    pass
+
+
 def clone(url: str) -> Path:
     """Shallow-clone a remote repository into a temp dir and return its path."""
     dest = Path(tempfile.mkdtemp(prefix="gra-"))
-    subprocess.run(
+    proc = subprocess.run(
         ["git", "clone", "--depth", "1", "--quiet", url, str(dest)],
-        check=True,
+        capture_output=True, text=True,
     )
+    if proc.returncode != 0:
+        cleanup(dest)
+        detail = proc.stderr.strip().splitlines()
+        raise CloneError(f"could not clone {url}: {detail[-1] if detail else 'git clone failed'}")
     return dest
 
 
