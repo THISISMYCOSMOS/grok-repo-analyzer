@@ -316,6 +316,16 @@ def cmd_usage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _positive_int(value: str) -> int:
+    try:
+        n = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not an integer: {value!r}") from None
+    if n < 1:
+        raise argparse.ArgumentTypeError(f"must be at least 1, got {n}")
+    return n
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="grok-repo-analyzer",
                                 description="Analyze a GitHub repository with Grok.")
@@ -327,9 +337,9 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("analyze", help="write a Markdown report for a repo")
     a.add_argument("source", help="GitHub URL or local directory")
     a.add_argument("--model", default=grok.DEFAULT_MODEL)
-    a.add_argument("--budget", type=int, default=200_000,
+    a.add_argument("--budget", type=_positive_int, default=200_000,
                    help="max chars of file content per API call")
-    a.add_argument("--chunks", type=int, default=1,
+    a.add_argument("--chunks", type=_positive_int, default=1,
                    help="split files into up to N parts, summarize each, then merge "
                         "(N+1 API calls; default 1 = single call)")
     a.add_argument("--out", default="reports")
@@ -345,8 +355,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--repo-dir", default=".")
     r.add_argument("--title", default="", help="PR title when running locally")
     r.add_argument("--model", default=review.REVIEW_MODEL)
-    r.add_argument("--max-diff-chars", type=int, default=40_000)
-    r.add_argument("--max-output-tokens", type=int, default=1200)
+    r.add_argument("--max-diff-chars", type=_positive_int, default=40_000)
+    r.add_argument("--max-output-tokens", type=_positive_int, default=1200)
     r.add_argument("--post", action="store_true", help="post/update the PR comment")
     r.add_argument("--repo-budget-usd", type=float, default=None,
                    help="with --post: stop reviewing once all review comments in the repo "

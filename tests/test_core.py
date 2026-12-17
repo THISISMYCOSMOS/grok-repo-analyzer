@@ -83,6 +83,25 @@ class SlugTests(unittest.TestCase):
         self.assertEqual(_slug("git@github.com:psf/requests"), "psf-requests")
 
 
+class OptionValidationTests(unittest.TestCase):
+    def test_size_options_reject_zero_and_negative_values(self):
+        import io
+        from contextlib import redirect_stderr
+        from grok_repo_analyzer.cli import main
+
+        cases = [["analyze", ".", "--budget", "0", "--dry-run"],
+                 ["analyze", ".", "--chunks", "-2", "--dry-run"],
+                 ["review", "--max-diff-chars", "0", "--dry-run"],
+                 ["review", "--max-output-tokens", "-1", "--dry-run"]]
+        for argv in cases:
+            with self.subTest(argv=argv):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as ctx:
+                    main(argv)
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn("must be at least 1", err.getvalue())
+
+
 class CloneErrorTests(unittest.TestCase):
     def test_failed_clone_raises_clone_error_and_leaves_no_temp_dir(self):
         before = set(Path(tempfile.gettempdir()).glob("gra-*"))
