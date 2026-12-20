@@ -377,4 +377,8 @@ def main(argv: list[str] | None = None) -> int:
     i.set_defaults(func=cmd_issues)
 
     args = p.parse_args(argv)
-    return args.func(args)
+    try:
+        return args.func(args)
+    except grok.UsageLogError as e:
+        print(e, file=sys.stderr)
+        return 2
