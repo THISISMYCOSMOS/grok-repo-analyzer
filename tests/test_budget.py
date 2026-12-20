@@ -127,5 +127,36 @@ class LocalBudgetTests(unittest.TestCase):
             ask.assert_not_called()
 
 
+class CorruptUsageLogTests(unittest.TestCase):
+    """A broken log line must stop local calls, never be skipped (that undercounts spend)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.log = Path(self.tmp.name) / "u.jsonl"
+        self.log.write_text('{"cost_usd": 0.4}\n{"time": "2026-12-20", "task": "analy',
+                            encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_summarize_names_the_broken_line(self):
+        with self.assertRaises(grok.UsageLogError) as ctx:
+            grok.summarize_log(self.log)
+        self.assertIn(f"{self.log}:2", str(ctx.exception))
+
+    def test_cli_exits_2_and_makes_no_api_call(self):
+        import io
+        from contextlib import redirect_stderr
+
+        for argv in (["usage"], ["analyze", ".", "--budget", "1000"]):
+            with self.subTest(cmd=argv[0]), mock.patch.object(grok, "ask") as ask:
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    code = cli.main(["--log", str(self.log)] + argv)
+                self.assertEqual(code, 2)
+                self.assertIn("is not valid JSON", err.getvalue())
+                ask.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

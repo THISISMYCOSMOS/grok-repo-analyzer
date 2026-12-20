@@ -19,6 +19,10 @@ class GrokError(RuntimeError):
     pass
 
 
+class UsageLogError(ValueError):
+    pass
+
+
 @dataclass
 class GrokResult:
     text: str
@@ -120,10 +124,17 @@ def summarize_log(log_path: Path) -> dict:
     calls = inp = out = 0
     cost = 0.0
     if log_path.exists():
-        for line in log_path.read_text(encoding="utf-8").splitlines():
+        for n, line in enumerate(log_path.read_text(encoding="utf-8").splitlines(), 1):
             if not line.strip():
                 continue
-            e = json.loads(line)
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                # Skipping it would undercount spend and loosen the budget cap.
+                raise UsageLogError(
+                    f"{log_path}:{n} is not valid JSON (an interrupted write?); "
+                    "fix or delete that line, then run again"
+                ) from None
             calls += 1
             inp += e.get("input_tokens", 0)
             out += e.get("output_tokens", 0)
