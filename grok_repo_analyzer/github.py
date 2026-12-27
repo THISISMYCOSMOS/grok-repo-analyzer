@@ -25,15 +25,19 @@ def _request(method: str, url: str, token: str, body: dict | None = None):
         return json.loads(resp.read().decode("utf-8") or "null")
 
 
+class EventError(RuntimeError):
+    pass
+
+
 def pr_from_event(event_path: str | None = None) -> dict:
     """Read the pull_request object from the Actions event payload."""
     path = event_path or os.environ.get("GITHUB_EVENT_PATH")
     if not path:
-        raise RuntimeError("GITHUB_EVENT_PATH is not set (not running in GitHub Actions?)")
+        raise EventError("GITHUB_EVENT_PATH is not set (not running in GitHub Actions?)")
     event = json.loads(Path(path).read_text(encoding="utf-8"))
     pr = event.get("pull_request")
     if not pr:
-        raise RuntimeError("event has no pull_request")
+        raise EventError("event has no pull_request")
     return pr
 
 

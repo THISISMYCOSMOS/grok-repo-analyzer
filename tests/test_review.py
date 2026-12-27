@@ -169,5 +169,29 @@ class ReviewCommandTests(unittest.TestCase):
             self.assertEqual(grok.summarize_log(Path(d, "u.jsonl"))["calls"], 1)
 
 
+class ReviewWithoutEventTests(unittest.TestCase):
+    def run_cli(self, *argv):
+        import io
+        from contextlib import redirect_stderr
+        from unittest import mock
+        from grok_repo_analyzer.cli import main
+
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=False), redirect_stderr(err):
+            os.environ.pop("GITHUB_EVENT_PATH", None)
+            code = main(list(argv))
+        return code, err.getvalue()
+
+    def test_missing_base_outside_actions_explains_how_to_run(self):
+        code, err = self.run_cli("review", "--dry-run")
+        self.assertEqual(code, 2)
+        self.assertIn("pass --base", err)
+
+    def test_post_outside_actions_says_it_needs_a_pr_workflow(self):
+        code, err = self.run_cli("review", "--base", "HEAD", "--post")
+        self.assertEqual(code, 2)
+        self.assertIn("--post only works inside a pull_request workflow", err)
+
+
 if __name__ == "__main__":
     unittest.main()

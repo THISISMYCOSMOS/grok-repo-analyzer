@@ -224,7 +224,13 @@ def cmd_issues(args: argparse.Namespace) -> int:
 def cmd_review(args: argparse.Namespace) -> int:
     pr = None
     if args.base is None or args.post:
-        pr = github.pr_from_event()
+        try:
+            pr = github.pr_from_event()
+        except github.EventError as e:
+            hint = ("--post only works inside a pull_request workflow" if args.post
+                    else "outside GitHub Actions, pass --base (and optionally --head)")
+            print(f"{e}; {hint}", file=sys.stderr)
+            return 2
     base = args.base or pr["base"]["sha"]
     head = args.head or (pr["head"]["sha"] if pr else "HEAD")
     title = pr.get("title", "") if pr else args.title
